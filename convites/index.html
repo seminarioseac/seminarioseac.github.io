@@ -93,8 +93,8 @@ const MODELOS = {
   },
   mesa: {
     fundos: { 1: "fundo-mesa-1.jpg", 2: "fundo-mesa-2.jpg" },
-    // o nome fica sozinho na 2ª linha, em negrito e inteiro (se não couber, só ele diminui)
-    par: { x: 90, y: 421, w: 908, tam: 34, peso: 500, negrito: 700, cor: "#46566e", lh: 1.4, linhas: 2, min: 28 },
+    // "convida" fecha a 1ª linha; o nome, em negrito e nunca dividido, abre a 2ª e o texto segue depois dele
+    par: { x: 90, y: 421, w: 908, tam: 34, peso: 500, negrito: 700, cor: "#46566e", lh: 1.4, linhas: 3, min: 26 },
     antes: "A Secretaria Especial de Ação Comunitária convida",
     depois: "para participar do seminário Casa Carioca: de favela para favela, compondo a mesa de debate:",
   },
@@ -118,14 +118,15 @@ function linha(t, m) {
 
 // parágrafo com trechos em negrito; quebra só entre palavras e diminui a letra se passar do número de linhas
 function paragrafo(trechos, m) {
-  const palavras = trechos.flatMap(([t, b]) => t.split(/(\s+)/).filter(Boolean).map((p) => [p, b]));
+  const palavras = trechos.flatMap(([t, b]) => (b ? [[t, b]] : t.split(/(\s+)/).filter(Boolean).map((p) => [p, b]))); // o trecho em negrito (o nome) não quebra
   let tam = m.tam, linhas;
   for (;;) {
     linhas = [[]];
-    let larg = 0;
+    let larg = 0, largo = false;
     for (const [p, b] of palavras) {
       ctx.font = fonte(b ? m.negrito : m.peso, tam);
       const w = ctx.measureText(p).width;
+      if (w > m.w) largo = true;
       if (/^\s+$/.test(p)) { if (larg) { linhas.at(-1).push([" ", b, w]); larg += w; } continue; }
       if (larg + w > m.w && larg) {
         const l = linhas.at(-1);
@@ -134,7 +135,7 @@ function paragrafo(trechos, m) {
       }
       linhas.at(-1).push([p, b, w]); larg += w;
     }
-    if (linhas.length <= m.linhas || tam <= m.min) break;
+    if ((linhas.length <= m.linhas && !largo) || tam <= m.min) break;
     tam--;
   }
   const alt = tam * m.lh;
@@ -164,8 +165,7 @@ async function desenhar() {
   } else {
     const p = m.par, alt = p.tam * p.lh;
     linha(m.antes, p);
-    linha(nome, { ...p, y: p.y + alt, peso: p.negrito, min: 20 });
-    paragrafo([[m.depois, false]], { ...p, y: p.y + 2 * alt });
+    paragrafo([[nome, true], [" " + m.depois, false]], { ...p, y: p.y + alt });
   }
 }
 
