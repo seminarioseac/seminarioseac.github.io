@@ -40,6 +40,7 @@
   button:active { transform: translateY(1px); }
   .png { background: var(--azul); color: #fff; } .png:hover { background: var(--marinho); }
   .pdf { background: var(--claro); color: var(--marinho); } .pdf:hover { background: #2fb0de; }
+  .carta { grid-column: 1 / -1; background: #fff; color: var(--azul); box-shadow: inset 0 0 0 2px var(--azul); } .carta:hover { background: #eef3fb; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   .aviso { font-size: 13px; color: var(--texto); border-top: 1px solid var(--linha); padding-top: 14px; margin: 0; }
   .previa { position: sticky; top: 16px; }
@@ -65,7 +66,7 @@
     <label><span>Nome do convidado</span>
       <input type="text" id="nome" placeholder="Ex.: Maria da Silva Souza" maxlength="80">
     </label>
-    <label id="campoCargo"><span>Cargo</span>
+    <label id="campoCargo"><span id="rotuloCargo">Cargo</span>
       <input type="text" id="cargo" placeholder="Ex.: Secretária Municipal de Saúde" maxlength="90">
     </label>
     <fieldset id="campoMesa" hidden>
@@ -78,6 +79,7 @@
     <div class="botoes">
       <button type="button" class="png" id="baixarPng">Baixar imagem</button>
       <button type="button" class="pdf" id="baixarPdf">Baixar PDF</button>
+      <button type="button" class="carta" id="baixarCarta">Baixar carta-convite (PDF, para e-mail)</button>
     </div>
     <p class="aviso">Os nomes ficam só neste navegador: nada é enviado para a internet.</p>
   </form>
@@ -99,7 +101,8 @@ const MODELOS = {
     depois: "para participar do seminário Casa Carioca: de favela para favela, compondo a mesa de debate:",
   },
 };
-const c = document.getElementById("c"), ctx = c.getContext("2d");
+const c = document.getElementById("c");
+const ctx = c.getContext("2d");
 const $ = (id) => document.getElementById(id);
 const fundos = {};
 const imagem = (src) => fundos[src] ??= new Promise((ok, erro) => { const i = new Image(); i.onload = () => ok(i); i.onerror = erro; i.src = src; });
@@ -108,24 +111,24 @@ const mesa = () => document.querySelector("input[name=mesa]:checked").value;
 const fonte = (peso, tam) => `${peso} ${tam}px Montserrat`;
 
 // uma linha só: diminui a letra até caber na largura
-function linha(t, m) {
+function linha(t, m, g = ctx) {
   let tam = m.tam;
-  ctx.font = fonte(m.peso, tam);
-  while (tam > m.min && ctx.measureText(t).width > m.w) ctx.font = fonte(m.peso, --tam);
-  ctx.fillStyle = m.cor;
-  ctx.fillText(t, m.x, m.y + (m.tam * m.lh) / 2); // a linha não sobe nem desce quando a letra diminui
+  g.font = fonte(m.peso, tam);
+  while (tam > m.min && g.measureText(t).width > m.w) g.font = fonte(m.peso, --tam);
+  g.fillStyle = m.cor;
+  g.fillText(t, m.x, m.y + (m.tam * m.lh) / 2); // a linha não sobe nem desce quando a letra diminui
 }
 
 // parágrafo com trechos em negrito; quebra só entre palavras e diminui a letra se passar do número de linhas
-function paragrafo(trechos, m) {
+function paragrafo(trechos, m, g = ctx) {
   const palavras = trechos.flatMap(([t, b]) => (b ? [[t, b]] : t.split(/(\s+)/).filter(Boolean).map((p) => [p, b]))); // o trecho em negrito (o nome) não quebra
   let tam = m.tam, linhas;
   for (;;) {
     linhas = [[]];
     let larg = 0, largo = false;
     for (const [p, b] of palavras) {
-      ctx.font = fonte(b ? m.negrito : m.peso, tam);
-      const w = ctx.measureText(p).width;
+      g.font = fonte(b ? m.negrito : m.peso, tam);
+      const w = g.measureText(p).width;
       if (w > m.w) largo = true;
       if (/^\s+$/.test(p)) { if (larg) { linhas.at(-1).push([" ", b, w]); larg += w; } continue; }
       if (larg + w > m.w && larg) {
@@ -139,10 +142,10 @@ function paragrafo(trechos, m) {
     tam--;
   }
   const alt = tam * m.lh;
-  ctx.fillStyle = m.cor;
+  g.fillStyle = m.cor;
   linhas.forEach((l, i) => {
     let x = m.x;
-    for (const [p, b, w] of l) { ctx.font = fonte(b ? m.negrito : m.peso, tam); ctx.fillText(p, x, m.y + i * alt + alt / 2); x += w; }
+    for (const [p, b, w] of l) { g.font = fonte(b ? m.negrito : m.peso, tam); g.fillText(p, x, m.y + i * alt + alt / 2); x += w; }
   });
 }
 
@@ -150,7 +153,7 @@ let vez = 0;
 async function desenhar() {
   const minha = ++vez;
   const t = tipo();
-  $("campoCargo").hidden = t !== "autoridade";
+  $("rotuloCargo").textContent = t === "autoridade" ? "Cargo" : "Cargo ou instituição (opcional, só na carta)";
   $("campoMesa").hidden = t !== "mesa";
   const nome = $("nome").value.trim() || "Nome do convidado";
   const m = MODELOS[t];
@@ -190,28 +193,53 @@ $("baixarPng").onclick = async () => {
   c.toBlob((b) => baixar(b, arquivo("png")), "image/png");
 };
 
-// PDF de uma página com a imagem do convite (JPEG), montado aqui mesmo, sem biblioteca
-$("baixarPdf").onclick = async () => {
-  if (semNome()) return;
-  await desenhar();
-  const jpg = new Uint8Array(await (await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.95))).arrayBuffer());
-  const W = 1080 * 0.75, H = 1350 * 0.75; // em pontos (72 por polegada)
+// PDF de uma página com a imagem (JPEG) do canvas, montado aqui mesmo, sem biblioteca; tamanho da página em pontos
+async function pdfDe(tela, W, H) {
+  const jpg = new Uint8Array(await (await new Promise((ok) => tela.toBlob(ok, "image/jpeg", 0.92))).arrayBuffer());
   const conteudo = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
   const partes = [], offs = [];
   let tam = 0;
   const add = (x) => { const b = typeof x === "string" ? new TextEncoder().encode(x) : x; partes.push(b); tam += b.length; };
   const obj = (n, corpo) => { offs[n] = tam; add(`${n} 0 obj\n${corpo}\nendobj\n`); };
-  add("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  add("%PDF-1.4\n");
   obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
   obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
   obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
   offs[4] = tam;
-  add(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width 1080 /Height 1350 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`);
+  add(`4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${tela.width} /Height ${tela.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`);
   add(jpg); add("\nendstream\nendobj\n");
   obj(5, `<< /Length ${conteudo.length} >>\nstream\n${conteudo}\nendstream`);
   const xref = tam;
   add(`xref\n0 6\n0000000000 65535 f \n${[1, 2, 3, 4, 5].map((n) => String(offs[n]).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
-  baixar(new Blob(partes, { type: "application/pdf" }), arquivo("pdf"));
+  return new Blob(partes, { type: "application/pdf" });
+}
+
+$("baixarPdf").onclick = async () => {
+  if (semNome()) return;
+  await desenhar();
+  baixar(await pdfDe(c, 1080 * 0.75, 1350 * 0.75), arquivo("pdf"));
+};
+
+// carta-convite formal (A4 a 200 dpi, de SEAC/seminario/carta-convite): nome e cargo à esquerda da data.
+// As caixas saem de carta-convite/fundos-pagina.sh; mudou a carta, gere de novo e copie os números.
+const CARTAS = {
+  autoridade: { fundo: "carta-autoridade.jpg", caixa: [158, 246, 774, 78] },
+  1: { fundo: "carta-mesa-1.jpg", caixa: [158, 232, 774, 74] },
+  2: { fundo: "carta-mesa-2.jpg", caixa: [158, 232, 774, 74] },
+};
+$("baixarCarta").onclick = async () => {
+  if (semNome()) return;
+  const k = CARTAS[tipo() === "mesa" ? mesa() : "autoridade"];
+  const [x, y, w, h] = k.caixa;
+  const tela = document.createElement("canvas");
+  tela.width = 1653; tela.height = 2339;
+  const g = tela.getContext("2d");
+  g.drawImage(await imagem(k.fundo), 0, 0, tela.width, tela.height);
+  g.textBaseline = "middle";
+  const cargo = $("cargo").value.trim();
+  linha($("nome").value.trim(), { x, y: cargo ? y : y + h / 4, w, tam: 31, peso: 700, cor: "#213a7b", lh: 1.25, min: 20 }, g);
+  if (cargo) linha(cargo, { x, y: y + 40, w, tam: 26, peso: 500, cor: "#2c3a52", lh: 1.25, min: 18 }, g);
+  baixar(await pdfDe(tela, 595.28, 841.89), arquivo("pdf").replace(/^convite-/, "carta-convite-"));
 };
 
 document.getElementById("f").addEventListener("input", desenhar);
