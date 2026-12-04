@@ -93,10 +93,10 @@ const MODELOS = {
   },
   mesa: {
     fundos: { 1: "fundo-mesa-1.jpg", 2: "fundo-mesa-2.jpg" },
-    // o nome entra no meio do parágrafo, em negrito e no mesmo tamanho
-    par: { x: 90, y: 421, w: 908, tam: 29, peso: 500, negrito: 700, cor: "#46566e", lh: 1.4, linhas: 3, min: 23 },
-    antes: "A Secretaria Especial de Ação Comunitária convida ",
-    depois: " para participar do seminário Casa Carioca: de favela para favela, compondo a mesa de debate:",
+    // o nome fica sozinho na 2ª linha, em negrito e inteiro (se não couber, só ele diminui)
+    par: { x: 90, y: 421, w: 908, tam: 34, peso: 500, negrito: 700, cor: "#46566e", lh: 1.4, linhas: 2, min: 28 },
+    antes: "A Secretaria Especial de Ação Comunitária convida",
+    depois: "para participar do seminário Casa Carioca: de favela para favela, compondo a mesa de debate:",
   },
 };
 const c = document.getElementById("c"), ctx = c.getContext("2d");
@@ -113,7 +113,7 @@ function linha(t, m) {
   ctx.font = fonte(m.peso, tam);
   while (tam > m.min && ctx.measureText(t).width > m.w) ctx.font = fonte(m.peso, --tam);
   ctx.fillStyle = m.cor;
-  ctx.fillText(t, m.x, m.y + (tam * m.lh) / 2);
+  ctx.fillText(t, m.x, m.y + (m.tam * m.lh) / 2); // a linha não sobe nem desce quando a letra diminui
 }
 
 // parágrafo com trechos em negrito; quebra só entre palavras e diminui a letra se passar do número de linhas
@@ -162,7 +162,10 @@ async function desenhar() {
     linha(nome, m.nome);
     linha($("cargo").value.trim() || "Cargo do convidado", m.cargo);
   } else {
-    paragrafo([[m.antes, false], [nome, true], [m.depois, false]], m.par);
+    const p = m.par, alt = p.tam * p.lh;
+    linha(m.antes, p);
+    linha(nome, { ...p, y: p.y + alt, peso: p.negrito, min: 20 });
+    paragrafo([[m.depois, false]], { ...p, y: p.y + 2 * alt });
   }
 }
 
